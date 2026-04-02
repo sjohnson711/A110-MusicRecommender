@@ -21,13 +21,30 @@ Explain your design in plain language.
 
 Some prompts to answer:
 
-- What features does each `Song` use in your system
-  - For example: genre, mood, energy, tempo
-- What information does your `UserProfile` store
+- What features does each `Song` use in your system - The new user will benefit the most from the new weighted algorithm that I am designing. I am making sure that the mood, time of day (gym, work, mornings) will play a role in what songs will be recommended at what times until we see the base case heavily changed manually by the user. Patterns are going to one of the ways that my system will relate to the previous data presented or stored in state. 
+ 
+- For example, some users like to listen to lofi in the morning as they prepare for work. This phenomenon could be happening four out of seven days, so considering this behavior is important for the user. The less choices the user has to make the more traction my platform will be utilized. 
+- What information does your `UserProfile` store - age, , favor genres.
 - How does your `Recommender` compute a score for each song
-- How do you choose which songs to recommend
+- How do you choose which songs to recommend — The recommender scores every song against the user's profile using a weighted proximity formula. Genre and mood are the strongest signals — a match on either gives a large score boost. Energy, valence, and acousticness are scored by closeness to the user's target values, not by raw size. Songs are then ranked highest to lowest and the top 3 are returned. Time of day acts as a context hint that adjusts the expected mood before scoring begins.
 
 You can include a simple diagram or bullet list if helpful.
+
+```
+UserProfile
+├── favorite_genre  → matched against song.genre    (weight 0.35)
+├── favorite_mood   → matched against song.mood      (weight 0.25)
+├── target_energy   → proximity to song.energy       (weight 0.20)
+├── target_valence  → proximity to song.valence      (weight 0.10)
+├── likes_acoustic  → proximity to song.acousticness (weight 0.10)
+└── time_of_day     → adjusts expected mood (morning → chill, gym → intense)
+
+Score = 0.35·G + 0.25·M + 0.20·E + 0.10·V + 0.10·A   (max = 1.0)
+                                     ↓
+                        Rank all 10 songs by score
+                                     ↓
+                        Return top 3 recommendations
+```
 
 ---
 
