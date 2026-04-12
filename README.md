@@ -117,7 +117,17 @@ These are known biases built into the current design — not bugs, but conscious
 ### Screenshot- Showing the recommendations(song titles, scores and. reasons)
 ![alt text](image.png)
 
----
+### Screenshots for Phase 4: Evaluate and Explain
+| **Users** |
+High Energy Pop - ![alt text](image-1.png)
+
+Chill Lofi - ![alt text](image-2.png)
+
+| **Adversaries**|
+Profile Not in Catalog - ![alt text](image-3.png)
+
+Perfectly Average - ![alt text](image-4.png)
+
 
 ## Getting Started
 
