@@ -17,34 +17,105 @@ Replace this paragraph with your own summary of what your version does.
 
 ## How The System Works
 
-Explain your design in plain language.
+This recommender scores every song in the catalog against the user's taste profile using a weighted formula, ranks them, and returns the top 3. Genre is the strongest identity signal, mood is the context signal, and the three audio proximity features fill in the rest.
 
-Some prompts to answer:
+### Data Flow
 
-- What features does each `Song` use in your system - The new user will benefit the most from the new weighted algorithm that I am designing. I am making sure that the mood, time of day (gym, work, mornings) will play a role in what songs will be recommended at what times until we see the base case heavily changed manually by the user. Patterns are going to one of the ways that my system will relate to the previous data presented or stored in state. 
- 
-- For example, some users like to listen to lofi in the morning as they prepare for work. This phenomenon could be happening four out of seven days, so considering this behavior is important for the user. The less choices the user has to make the more traction my platform will be utilized. 
-- What information does your `UserProfile` store - age, , favor genres.
-- How does your `Recommender` compute a score for each song
-- How do you choose which songs to recommend — The recommender scores every song against the user's profile using a weighted proximity formula. Genre and mood are the strongest signals — a match on either gives a large score boost. Energy, valence, and acousticness are scored by closeness to the user's target values, not by raw size. Songs are then ranked highest to lowest and the top 3 are returned. Time of day acts as a context hint that adjusts the expected mood before scoring begins.
 
-You can include a simple diagram or bullet list if helpful.
+Input (User Preferences)
+        ↓
+Load songs.csv (20 songs)
+        ↓
+For each song → compute base score using weighted formula
+        ↓
+Apply +0.05 time-of-day bonus if song.mood matches context
+        ↓
+Rank all songs highest → lowest
+        ↓
+Slots 1 & 2 → top 2 scored songs
+        ↓
+Roll random number vs. discovery_rate (default 0.25)
+  → triggered:     Slot 3 = best song where genre ≠ favorite_genre
+  → not triggered: Slot 3 = normal 3rd-ranked song
+        ↓
+Output: Top 3 Recommended Songs
+
+
+### Scoring Formula
+
+```
+score = 0.35·G + 0.25·M + 0.20·E + 0.10·V + 0.10·A
+```
+
+| Component              | Symbol | How computed                                            |
+| ---------------------- | ------ | ------------------------------------------------------- |
+| Genre match            | G      | `1` if `song.genre == user.favorite_genre`, else `0`    |
+| Mood match             | M      | `1` if `song.mood == user.favorite_mood`, else `0`      |
+| Energy proximity       | E      | `1 - abs(user.target_energy - song.energy)`             |
+| Valence proximity      | V      | `1 - abs(user.target_valence - song.valence)`           |
+| Acousticness proximity | A      | `1 - abs(user.target_acousticness - song.acousticness)` |
+
+Genre (`0.35`) outweighs mood (`0.25`) at a ~1.4x ratio. Genre is the identity signal — who you are as a listener. Mood is the context signal — how you feel right now. The three proximity features capture the audio texture of what you want to hear.
+
+### What the `UserProfile` Stores
 
 ```
 UserProfile
-├── favorite_genre  → matched against song.genre    (weight 0.35)
-├── favorite_mood   → matched against song.mood      (weight 0.25)
-├── target_energy   → proximity to song.energy       (weight 0.20)
-├── target_valence  → proximity to song.valence      (weight 0.10)
-├── likes_acoustic  → proximity to song.acousticness (weight 0.10)
-└── time_of_day     → adjusts expected mood (morning → chill, gym → intense)
-
-Score = 0.35·G + 0.25·M + 0.20·E + 0.10·V + 0.10·A   (max = 1.0)
-                                     ↓
-                        Rank all 10 songs by score
-                                     ↓
-                        Return top 3 recommendations
+├── favorite_genre      → matched against song.genre        (weight 0.35)
+├── favorite_mood       → matched against song.mood         (weight 0.25)
+├── target_energy       → proximity to song.energy          (weight 0.20)
+├── target_valence      → proximity to song.valence         (weight 0.10)
+├── target_acousticness → proximity to song.acousticness    (weight 0.10)
+└── time_of_day         → adds +0.05 bonus if song.mood matches context
+                          (morning → chill, gym → intense, evening → relaxed)
+                          does NOT override favorite_mood
 ```
+
+### Time-of-Day Context
+
+The `time_of_day` field adds a small flat bonus — it nudges results toward what fits the moment without overriding the user's stated preferences. The user's `favorite_mood` always dominates.
+
+| time_of_day   | expected_mood | bonus    |
+| ------------- | ------------- | -------- |
+| `"morning"`   | `"chill"`     | +0.05    |
+| `"gym"`       | `"intense"`   | +0.05    |
+| `"evening"`   | `"relaxed"`   | +0.05    |
+| anything else | —             | no bonus |
+
+### Discovery Feature
+
+To prevent recommendation fatigue, the recommender occasionally surfaces a song outside the user's favorite genre. Slot 3 is replaced ~25% of the time with the highest-scoring song where `song.genre != user.favorite_genre`. The discovery pick is still scored — it is the best available option outside the comfort zone, not a random pick.
+
+### Example Profile (lofi morning listener)
+
+```python
+user_prefs = {
+    "favorite_genre":      "lofi",    # weight 0.35
+    "favorite_mood":       "chill",   # weight 0.25
+    "target_energy":       0.40,      # weight 0.20
+    "target_valence":      0.60,      # weight 0.10
+    "target_acousticness": 0.75,      # weight 0.10
+    "time_of_day":         "morning", # nudge, not override — maps to "chill" +0.05
+    "discovery_rate":      0.25,      # 25% chance slot 3 is outside lofi
+}
+```
+
+### Expected Biases
+
+These are known biases built into the current design — not bugs, but conscious tradeoffs worth tracking.
+
+| Bias                                             | Cause                                            | Effect                                                                                                                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Genre over-prioritization**                    | Genre weight (0.35) is the single largest factor | A perfect mood + energy match in the wrong genre (~0.55 max) loses to a bare genre match with nothing else aligned (~0.35 floor). Great songs outside the user's genre rarely reach slot 1 or 2.                 |
+| **Mood under-representation for context shifts** | `favorite_mood` is fixed at profile creation     | If a user's mood changes (e.g., they feel energetic today but prefer "chill" by default), the system won't adapt unless `time_of_day` happens to map to that mood — and even then the bonus is only +0.05.       |
+| **Small catalog amplifies repetition**           | Only 3 lofi songs exist in the catalog           | A lofi user will almost always see the same 3 songs in slots 1–2. Discovery (slot 3) is the only mechanism that breaks this pattern.                                                                             |
+| **Time-of-day bonus too weak to compete**        | +0.05 is intentionally small                     | In a scenario where the user's `favorite_mood` conflicts with the time context (e.g., gym user in the morning), the contextually appropriate song can't overcome a genre+mood match. The nudge may go unnoticed. |
+| **Binary genre and mood matching**               | G and M are 0 or 1, not continuous               | Two songs in different-but-similar genres (e.g., "lofi" vs. "ambient") score identically on G — both get 0 — even though ambient may be closer to the user's taste than hip-hop.                                 |
+| **No listening history**                         | Profiles are static, one-time inputs             | A user who has already heard the top 3 songs many times will keep receiving the same recommendations. There is no feedback loop to penalize familiarity.  
+
+
+### Screenshot- Showing the recommendations(song titles, scores and. reasons)
+![alt text](image.png)
 
 ---
 
@@ -58,6 +129,8 @@ Score = 0.35·G + 0.25·M + 0.20·E + 0.10·V + 0.10·A   (max = 1.0)
    python -m venv .venv
    source .venv/bin/activate      # Mac or Linux
    .venv\Scripts\activate         # Windows
+
+   ```
 
 2. Install dependencies
 
@@ -118,12 +191,11 @@ Write 1 to 2 paragraphs here about what you learned:
 - about how recommenders turn data into predictions
 - about where bias or unfairness could show up in systems like this
 
-
 ---
 
 ## 7. `model_card_template.md`
 
-Combines reflection and model card framing from the Module 3 guidance. :contentReference[oaicite:2]{index=2}  
+Combines reflection and model card framing from the Module 3 guidance. :contentReference[oaicite:2]{index=2}
 
 ```markdown
 # 🎧 Model Card - Music Recommender Simulation
@@ -175,6 +247,7 @@ Describe your dataset.
 Where does your recommender work well
 
 You can think about:
+
 - Situations where the top results "felt right"
 - Particular user profiles it served well
 - Simplicity or transparency benefits
@@ -186,6 +259,7 @@ You can think about:
 Where does your recommender struggle
 
 Some prompts:
+
 - Does it ignore some genres or moods
 - Does it treat all users as if they have the same taste shape
 - Is it biased toward high energy or one genre by default
@@ -198,6 +272,7 @@ Some prompts:
 How did you check your system
 
 Examples:
+
 - You tried multiple user profiles and wrote down whether the results matched your expectations
 - You compared your simulation to what a real app like Spotify or YouTube tends to recommend
 - You wrote tests for your scoring logic
@@ -225,4 +300,4 @@ A few sentences about what you learned:
 - What surprised you about how your system behaved
 - How did building this change how you think about real music recommenders
 - Where do you think human judgment still matters, even if the model seems "smart"
-
+```
